@@ -1,0 +1,39 @@
+#!/bin/bash
+
+BASE="$HOME/.config/sing-box"
+WG_CONFIG="$HOME/.config/wireguard/wg0.conf"
+
+if [ "$1" = "tun" ]; then
+    # Stop WireGuard if running
+    sudo wg-quick down wg0 2>/dev/null || true
+
+    # Start sing-box in TUN mode
+    ln -sf "$BASE/tun.json" "$BASE/current.json"
+    systemctl --user restart sing-box
+
+elif [ "$1" = "proxy" ]; then
+    # Stop WireGuard if running
+    sudo wg-quick down wg0 2>/dev/null || true
+
+    # Start sing-box in proxy mode
+    ln -sf "$BASE/proxy.json" "$BASE/current.json"
+    systemctl --user restart sing-box
+
+elif [ "$1" = "whitelist" ]; then
+    # Stop sing-box
+    systemctl --user stop sing-box
+
+    # Start WireGuard
+    if [ -f "$WG_CONFIG" ]; then
+        sudo wg-quick up wg0
+    else
+        echo "Error: WireGuard config not found at $WG_CONFIG"
+        exit 1
+    fi
+
+else
+    echo "Usage: singbox-mode [tun|proxy|whitelist]"
+    echo "  tun       - Sing-box TUN mode"
+    echo "  proxy     - Sing-box proxy mode"
+    echo "  whitelist - WireGuard whitelist mode"
+fi
