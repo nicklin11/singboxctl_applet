@@ -12,6 +12,7 @@ fn main() {
                 cli::set_mode(&mode);
             } else {
                 eprintln!("Usage: singboxctl set [tun|proxy|whitelist]");
+                std::process::exit(1);
             }
         }
         Some("start") => cli::start_service(),

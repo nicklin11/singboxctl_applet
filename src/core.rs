@@ -42,59 +42,74 @@ pub fn get_mode() -> String {
 }
 
 pub fn toggle() {
-    let mode = get_mode();
-    let target = match mode.as_str() {
-        "TUN" => "proxy",
-        "PROXY" => "whitelist",
-        "WHITELIST" => "tun",
-        _ => "tun",
-    };
-
-    let _ = Command::new("singbox-mode").arg(target).spawn();
+    set_mode(if get_mode() == "TUN" { "proxy" } else { "tun" });
 }
 
 pub fn set_mode(mode: &str) {
-    let base_dir = format!("{}/.config/sing-box", std::env::var("HOME").unwrap_or_default());
-    let current_config = format!("{}/current.json", base_dir);
-
-    match mode {
-        "tun" => {
-            // Link TUN config
-            let tun_config = format!("{}/tun.json", base_dir);
-            let _ = std::fs::remove_file(&current_config);
-            let _ = symlink(&tun_config, &current_config);
-
-            // Restart sing-box
-            let _ = Command::new("systemctl")
-                .args(["--user", "restart", "sing-box"])
-                .spawn();
-        },
-        "proxy" => {
-            // Link proxy config
-            let proxy_config = format!("{}/proxy.json", base_dir);
-            let _ = std::fs::remove_file(&current_config);
-            let _ = symlink(&proxy_config, &current_config);
-
-            // Restart sing-box
-            let _ = Command::new("systemctl")
-                .args(["--user", "restart", "sing-box"])
-                .spawn();
-        },
-        "whitelist" => {
-            // Link whitelist config (sing-box with WireGuard outbound)
-            let whitelist_config = format!("{}/whitelist.json", base_dir);
-            let _ = std::fs::remove_file(&current_config);
-            let _ = symlink(&whitelist_config, &current_config);
-
-            // Restart sing-box
-            let _ = Command::new("systemctl")
-                .args(["--user", "restart", "sing-box"])
-                .spawn();
-        },
-        _ => {
-            eprintln!("Usage: singboxctl set [tun|proxy|whitelist]");
-        }
+    if let Err(error) = switch_mode(mode) {
+        eprintln!("singboxctl: {error}");
+        std::process::exit(1);
     }
+}
+
+fn switch_mode(mode: &str) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    if !matches!(mode, "tun" | "proxy" | "whitelist") {
+        return Err(Error::other("expected tun, proxy or whitelist"));
+    }
+    let base = std::path::PathBuf::from(
+        std::env::var_os("HOME").ok_or_else(|| Error::other("HOME is unset"))?,
+    )
+    .join(".config/sing-box");
+    let lock = fs::File::open(&base)?;
+    lock.try_lock()
+        .map_err(|e| Error::other(format!("cannot lock profile directory: {e}")))?;
+    let current = base.join("current.json");
+    let target = base.join(format!("{mode}.json"));
+    let previous = match fs::read_link(&current) {
+        Ok(link) => Some(link),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(Error::other(format!(
+                "cannot read current.json symlink: {e}"
+            )));
+        }
+    };
+    if !Command::new("sing-box")
+        .args(["check", "-c"])
+        .arg(&target)
+        .status()?
+        .success()
+    {
+        return Err(Error::other("profile validation failed"));
+    }
+    let temp = base.join(format!(".current-{}", std::process::id()));
+    let replace = |path: &std::path::Path| {
+        symlink(path, &temp)?;
+        fs::rename(&temp, &current).inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
+    };
+    let restart = || {
+        Command::new("systemctl")
+            .args(["--user", "restart", "sing-box"])
+            .status()
+    };
+    replace(&target)?;
+    if matches!(restart(), Ok(status) if status.success()) {
+        return Ok(());
+    }
+    if let Some(link) = previous {
+        replace(&link)?;
+        if !restart()?.success() {
+            return Err(Error::other(
+                "previous link restored but service recovery failed",
+            ));
+        }
+    } else {
+        fs::remove_file(current)?;
+    }
+    Err(Error::other("restart failed, reverted profile change"))
 }
 
 pub fn status_view() -> StatusView {

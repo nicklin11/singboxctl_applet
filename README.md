@@ -25,7 +25,7 @@ The project is split into 3 layers:
 Handles all system logic:
 - sing-box service state detection
 - mode detection (TUN / PROXY)
-- mode switching via `singbox-mode`
+- `toggle` cycles between TUN and Proxy. Choose Whitelist explicitly with `singboxctl set whitelist`. Both commands validate the profile and restart the user service directly. The legacy `singbox-mode` script is independent.
 
 ### CLI
 Command interface:
